@@ -301,8 +301,8 @@ if __name__ == "__main__":
 
     path_anemone = PROJECT_ROOT / "dataset" / "Hoa hải quỳ" / "hoa_hai_quy_012.jpg"
     path_pansy = PROJECT_ROOT / "dataset" / "Hoa bướm" / "hoa_buom_036.jpg"
-    path_sunflower = PROJECT_ROOT / "dataset" / "hoa_huong_duong" / "hoa_huong_duong_001.jpg"
-    path_balloon = PROJECT_ROOT / "dataset" / "hoa_cat_canh" / "hoa_cat_canh_001.jpg"
+    path_sunflower = PROJECT_ROOT / "dataset" / "Hoa hướng dương" / "hoa_huong_duong_001.jpg"
+    path_balloon = PROJECT_ROOT / "dataset" / "Hoa cát cánh" / "hoa_cat_canh_001.jpg"
 
     # Form 1: Minh họa chi tiết 4 bước tiền xử lý trên Hoa hải quỳ (Anemone - có vùng nhụy đen sẫm ở tâm)
     visualize_prep_form1_pipeline(

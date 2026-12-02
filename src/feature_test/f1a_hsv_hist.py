@@ -280,10 +280,10 @@ if __name__ == "__main__":
     dataset_dir = PROJECT_ROOT / "dataset"
     out_dir = Path(__file__).resolve().parent / "outputs" / "figures"
 
-    prep_sunflower = preprocess_flower_image(dataset_dir / "hoa_huong_duong" / "hoa_huong_duong_001.jpg")
+    prep_sunflower = preprocess_flower_image(dataset_dir / "Hoa hướng dương" / "hoa_huong_duong_001.jpg")
     prep_anemone = preprocess_flower_image(dataset_dir / "Hoa hải quỳ" / "hoa_hai_quy_001.jpg")
     prep_rose = preprocess_flower_image(dataset_dir / "Hoa hồng" / "hoa_hong_001.jpg")
-    prep_frangipani = preprocess_flower_image(dataset_dir / "hoa_su" / "hoa_su_001.jpg")
+    prep_frangipani = preprocess_flower_image(dataset_dir / "Hoa sứ" / "hoa_su_001.jpg")
 
     visualize_hsv_form1_pipeline(
         prep=prep_anemone,

@@ -10,12 +10,19 @@ cho hệ CSDL quản trị đặc trưng ảnh bông hoa (Mục 2.6 & Mục 3.5.
     -> Tổng hợp: 82 chiều (F ∈ R^82).
 
 - Chuẩn hóa trước khi lưu `feature_vec(82)` trong CSDL:
-    1. Tiền biến đổi Hellinger (căn bậc hai) cho nhóm Màu sắc 41 chiều (histogram thưa)
-       và chuẩn hóa Z-score từng chiều: z_j = (x̃_j - μ_j) / (max(σ_j, σ_floor) + ε),
-       trong đó nhóm Màu sắc áp sàn độ lệch chuẩn σ_floor = 0.15 để chống bùng nổ nhiễu
-       trên các bin màu hiếm (σ_j ≈ 0); lưu toàn bộ tham số ra `scaler.json`.
+    1. Tiền biến đổi ổn định hóa phân phối trước khi Z-score:
+       - Nhóm Màu sắc (41 chiều): biến đổi Hellinger (căn bậc hai) và áp sàn độ lệch chuẩn
+         σ_floor = 0.15 để chống bùng nổ nhiễu trên các bin màu hiếm (σ_j ≈ 0).
+       - Nhóm Kết cấu (28 chiều): nén log1p cho các chỉ số GLCM lệch phải mạnh
+         (Contrast, Energy trên cả vùng tâm & cánh).
+       - Chuẩn hóa Z-score từng chiều và lưu toàn bộ tham số ra `scaler.json`.
     2. Chuẩn hóa L2 riêng từng nhóm (Màu sắc 41 chiều, Kết cấu 28 chiều, Hình dạng 13 chiều)
-       để cân bằng đóng góp giữa các nhóm có số chiều khác nhau.
+       để cân bằng đóng góp giữa các nhóm có số chiều khác nhau:
+       - Nhóm Màu sắc: tách L2 theo tỷ trọng 15% vùng tâm M_in (20 chiều) và 85% vùng cánh
+         M_out + ΔE (21 chiều).
+       - Nhóm Kết cấu: tách L2 cân bằng 50% LBP (20 chiều) và 50% GLCM (8 chiều) để tránh
+         20 bin LBP lấn át 8 chỉ số thống kê GLCM.
+       - Mỗi nhóm sau ghép đều giữ chuẩn L2 = 1.0.
     3. Ghép nối thành vector tổng hợp 82 chiều cân bằng phục vụ chỉ mục HNSW (vector_cosine_ops).
 """
 
@@ -113,8 +120,20 @@ def extract_all_features(
     )
 
 
+COLOR_IN_DIM: int = 20  # 12H + 4S + 4V của vùng tâm M_in
+TEXTURE_LBP_DIM: int = 20  # 10 LBP_in + 10 LBP_out
+# Chỉ số tuyệt đối trong vector 82 chiều của 4 đặc trưng GLCM lệch phải (Contrast & Energy tâm/cánh)
+GLCM_LOG1P_INDICES: Tuple[int, ...] = (
+    COLOR_DIM + 20,  # glcm_in_contrast
+    COLOR_DIM + 21,  # glcm_in_energy
+    COLOR_DIM + 24,  # glcm_out_contrast
+    COLOR_DIM + 25,  # glcm_out_energy
+)
 DEFAULT_COLOR_HELLINGER: bool = True
 DEFAULT_COLOR_STD_FLOOR: float = 0.15
+DEFAULT_COLOR_IN_WEIGHT: float = 0.15  # 15% cho M_in (0..19), 85% còn lại cho M_out + ΔE (20..40)
+DEFAULT_GLCM_LOG1P: bool = True
+DEFAULT_TEXTURE_LBP_WEIGHT: float = 0.50  # 50% cho LBP (20 chiều), 50% cho GLCM (8 chiều)
 
 
 def _l2_normalize_rows(mat: np.ndarray, eps: float = 1e-8) -> np.ndarray:
@@ -127,31 +146,42 @@ def _l2_normalize_rows(mat: np.ndarray, eps: float = 1e-8) -> np.ndarray:
     return np.where(norms > eps, mat / safe_norms, 0.0)
 
 
-def _apply_pre_transform(arr: np.ndarray, color_hellinger: bool) -> np.ndarray:
+def _apply_pre_transform(
+    arr: np.ndarray,
+    color_hellinger: bool,
+    glcm_log1p: bool = False,
+) -> np.ndarray:
     """
-    Áp biến đổi căn bậc hai (Hellinger) cho nhóm Màu sắc (41 chiều đầu)
-    khi `color_hellinger=True` để ổn định phương sai của histogram màu thưa.
+    Tiền biến đổi ổn định hóa phân phối trước khi tính Z-score:
+      - `color_hellinger=True`: căn bậc hai (Hellinger) cho 41 chiều Màu sắc.
+      - `glcm_log1p=True`: nén `log(1 + x)` cho 4 chỉ số GLCM lệch phải (Contrast, Energy).
     """
     out = np.array(arr, dtype=np.float64, copy=True)
-    if not color_hellinger:
-        return out
-    c0, c1 = GROUP_SLICES["color"]
-    if out.ndim == 1:
-        out[c0:c1] = np.sqrt(np.clip(out[c0:c1], 0.0, None))
-    else:
-        out[:, c0:c1] = np.sqrt(np.clip(out[:, c0:c1], 0.0, None))
+    if color_hellinger:
+        c0, c1 = GROUP_SLICES["color"]
+        if out.ndim == 1:
+            out[c0:c1] = np.sqrt(np.clip(out[c0:c1], 0.0, None))
+        else:
+            out[:, c0:c1] = np.sqrt(np.clip(out[:, c0:c1], 0.0, None))
+    if glcm_log1p:
+        idx = list(GLCM_LOG1P_INDICES)
+        if out.ndim == 1:
+            out[idx] = np.log1p(np.clip(out[idx], 0.0, None))
+        else:
+            out[:, idx] = np.log1p(np.clip(out[:, idx], 0.0, None))
     return out
 
 
 class FeatureScaler:
     """
-    Bộ chuẩn hóa đặc trưng 2 bước theo Mục 3.5.2 (có ổn định hóa histogram màu thưa):
-      1. Biến đổi Hellinger (sqrt) cho nhóm Màu sắc + chuẩn hóa Z-score từng chiều:
-         z_j = (x̃_j - mean_j) / (max(std_j, std_floor_j) + eps)
-         (nhóm Màu sắc áp sàn độ lệch chuẩn `color_std_floor = 0.15` để chống khuếch đại
-         nhiễu ở các bin Hue cực hiếm có std ≈ 0).
-      2. Chuẩn hóa L2 riêng từng nhóm (color: 41, texture: 28, shape: 13) rồi ghép nối
-         thành vector 82 chiều cân bằng.
+    Bộ chuẩn hóa đặc trưng 2 bước theo Mục 3.5.2 (có ổn định hóa histogram màu thưa,
+    cân bằng tỷ trọng vùng tâm–cánh và cân bằng LBP–GLCM):
+      1. Tiền biến đổi Hellinger (sqrt) cho Màu sắc + log1p cho GLCM Contrast/Energy,
+         sau đó chuẩn hóa Z-score từng chiều (áp sàn `color_std_floor = 0.15` cho Màu sắc).
+      2. Chuẩn hóa L2 riêng từng nhóm (color: 41, texture: 28, shape: 13) sao cho chuẩn L2
+         mỗi nhóm = 1.0:
+         - Màu sắc: 15% vùng tâm M_in (20 chiều) + 85% vùng cánh M_out & ΔE (21 chiều).
+         - Kết cấu: 50% LBP (20 chiều) + 50% GLCM (8 chiều).
     """
 
     def __init__(
@@ -163,6 +193,9 @@ class FeatureScaler:
         created_at: str | None = None,
         color_hellinger: bool = DEFAULT_COLOR_HELLINGER,
         color_std_floor: float = DEFAULT_COLOR_STD_FLOOR,
+        color_in_weight: float | None = DEFAULT_COLOR_IN_WEIGHT,
+        glcm_log1p: bool = DEFAULT_GLCM_LOG1P,
+        texture_lbp_weight: float | None = DEFAULT_TEXTURE_LBP_WEIGHT,
     ) -> None:
         self.mean = np.asarray(mean, dtype=np.float64)
         self.std = np.asarray(std, dtype=np.float64)
@@ -171,6 +204,22 @@ class FeatureScaler:
         self.created_at = created_at or datetime.now(timezone.utc).isoformat()
         self.color_hellinger = bool(color_hellinger)
         self.color_std_floor = float(color_std_floor)
+        self.glcm_log1p = bool(glcm_log1p)
+        if color_in_weight is not None:
+            w_in = float(color_in_weight)
+            if not (0.0 <= w_in <= 1.0):
+                raise ValueError(f"color_in_weight phải thuộc [0, 1], nhận {w_in}.")
+            self.color_in_weight: float | None = w_in
+        else:
+            self.color_in_weight = None
+
+        if texture_lbp_weight is not None:
+            w_lbp = float(texture_lbp_weight)
+            if not (0.0 <= w_lbp <= 1.0):
+                raise ValueError(f"texture_lbp_weight phải thuộc [0, 1], nhận {w_lbp}.")
+            self.texture_lbp_weight: float | None = w_lbp
+        else:
+            self.texture_lbp_weight = None
 
         if self.mean.shape != (TOTAL_DIM,) or self.std.shape != (TOTAL_DIM,):
             raise ValueError(
@@ -186,6 +235,52 @@ class FeatureScaler:
             eff_std[c0:c1] = np.maximum(eff_std[c0:c1], self.color_std_floor)
         return eff_std + self.eps
 
+    def _normalize_color_group(self, z_color_raw: np.ndarray) -> np.ndarray:
+        """
+        Chuẩn hóa L2 nhóm Màu sắc (41 chiều):
+        - Nếu `color_in_weight` được cấu hình (mặc định 0.15): tách L2 riêng vùng tâm M_in
+          (20 chiều, trọng số w_in) và vùng cánh M_out + ΔE (21 chiều, trọng số 1 - w_in),
+          giúp độ tương đồng Màu sắc đóng góp đúng tỷ lệ w_in : (1 - w_in) và vẫn giữ chuẩn L2 = 1.0.
+        - Nếu `color_in_weight is None`: chuẩn hóa L2 phẳng trên toàn bộ 41 chiều.
+        """
+        if self.color_in_weight is None:
+            return _l2_normalize_rows(z_color_raw, eps=self.eps)
+
+        w_in = float(np.sqrt(self.color_in_weight))
+        w_out = float(np.sqrt(1.0 - self.color_in_weight))
+        if z_color_raw.ndim == 1:
+            z_in = _l2_normalize_rows(z_color_raw[:COLOR_IN_DIM], eps=self.eps) * w_in
+            z_out = _l2_normalize_rows(z_color_raw[COLOR_IN_DIM:], eps=self.eps) * w_out
+            combined = np.concatenate([z_in, z_out])
+        else:
+            z_in = _l2_normalize_rows(z_color_raw[:, :COLOR_IN_DIM], eps=self.eps) * w_in
+            z_out = _l2_normalize_rows(z_color_raw[:, COLOR_IN_DIM:], eps=self.eps) * w_out
+            combined = np.hstack([z_in, z_out])
+        return _l2_normalize_rows(combined, eps=self.eps)
+
+    def _normalize_texture_group(self, z_texture_raw: np.ndarray) -> np.ndarray:
+        """
+        Chuẩn hóa L2 nhóm Kết cấu (28 chiều):
+        - Nếu `texture_lbp_weight` được cấu hình (mặc định 0.50): tách L2 riêng khối LBP
+          (20 chiều, trọng số w_lbp) và khối GLCM (8 chiều, trọng số 1 - w_lbp),
+          tránh việc 20 chiều LBP lấn át 8 chỉ số thống kê GLCM, đồng thời giữ chuẩn L2 = 1.0.
+        - Nếu `texture_lbp_weight is None`: chuẩn hóa L2 phẳng trên toàn bộ 28 chiều.
+        """
+        if self.texture_lbp_weight is None:
+            return _l2_normalize_rows(z_texture_raw, eps=self.eps)
+
+        w_lbp = float(np.sqrt(self.texture_lbp_weight))
+        w_glcm = float(np.sqrt(1.0 - self.texture_lbp_weight))
+        if z_texture_raw.ndim == 1:
+            z_lbp = _l2_normalize_rows(z_texture_raw[:TEXTURE_LBP_DIM], eps=self.eps) * w_lbp
+            z_glcm = _l2_normalize_rows(z_texture_raw[TEXTURE_LBP_DIM:], eps=self.eps) * w_glcm
+            combined = np.concatenate([z_lbp, z_glcm])
+        else:
+            z_lbp = _l2_normalize_rows(z_texture_raw[:, :TEXTURE_LBP_DIM], eps=self.eps) * w_lbp
+            z_glcm = _l2_normalize_rows(z_texture_raw[:, TEXTURE_LBP_DIM:], eps=self.eps) * w_glcm
+            combined = np.hstack([z_lbp, z_glcm])
+        return _l2_normalize_rows(combined, eps=self.eps)
+
     @classmethod
     def fit(
         cls,
@@ -193,6 +288,9 @@ class FeatureScaler:
         eps: float = 1e-8,
         color_hellinger: bool = DEFAULT_COLOR_HELLINGER,
         color_std_floor: float = DEFAULT_COLOR_STD_FLOOR,
+        color_in_weight: float | None = DEFAULT_COLOR_IN_WEIGHT,
+        glcm_log1p: bool = DEFAULT_GLCM_LOG1P,
+        texture_lbp_weight: float | None = DEFAULT_TEXTURE_LBP_WEIGHT,
     ) -> "FeatureScaler":
         """Huấn luyện tham số Z-score (mean, std) trên ma trận đặc trưng gốc (N, 82)."""
         mat = np.asarray(raw_matrix, dtype=np.float64)
@@ -201,7 +299,9 @@ class FeatureScaler:
         if mat.shape[0] == 0:
             raise ValueError("Không thể fit FeatureScaler trên tập dữ liệu rỗng.")
 
-        prepared = _apply_pre_transform(mat, color_hellinger=color_hellinger)
+        prepared = _apply_pre_transform(
+            mat, color_hellinger=color_hellinger, glcm_log1p=glcm_log1p
+        )
         mean = np.mean(prepared, axis=0)
         std = np.std(prepared, axis=0, ddof=0)
         return cls(
@@ -211,6 +311,9 @@ class FeatureScaler:
             n_samples=int(mat.shape[0]),
             color_hellinger=color_hellinger,
             color_std_floor=color_std_floor,
+            color_in_weight=color_in_weight,
+            glcm_log1p=glcm_log1p,
+            texture_lbp_weight=texture_lbp_weight,
         )
 
     def transform_raw(self, raw_vec: np.ndarray) -> np.ndarray:
@@ -219,15 +322,17 @@ class FeatureScaler:
         if x.shape != (TOTAL_DIM,):
             raise ValueError(f"Vector gốc phải có kích thước ({TOTAL_DIM},), nhận {x.shape}.")
 
-        x_prep = _apply_pre_transform(x, color_hellinger=self.color_hellinger)
+        x_prep = _apply_pre_transform(
+            x, color_hellinger=self.color_hellinger, glcm_log1p=self.glcm_log1p
+        )
         z = (x_prep - self.mean) / self._effective_denom()
 
         c0, c1 = GROUP_SLICES["color"]
         t0, t1 = GROUP_SLICES["texture"]
         s0, s1 = GROUP_SLICES["shape"]
 
-        z_color = _l2_normalize_rows(z[c0:c1], eps=self.eps)
-        z_texture = _l2_normalize_rows(z[t0:t1], eps=self.eps)
+        z_color = self._normalize_color_group(z[c0:c1])
+        z_texture = self._normalize_texture_group(z[t0:t1])
         z_shape = _l2_normalize_rows(z[s0:s1], eps=self.eps)
 
         return np.concatenate([z_color, z_texture, z_shape]).astype(np.float64)
@@ -254,7 +359,9 @@ class FeatureScaler:
         if mat.ndim != 2 or mat.shape[1] != TOTAL_DIM:
             raise ValueError(f"Ma trận đầu vào phải có dạng (N, {TOTAL_DIM}), nhận {mat.shape}.")
 
-        mat_prep = _apply_pre_transform(mat, color_hellinger=self.color_hellinger)
+        mat_prep = _apply_pre_transform(
+            mat, color_hellinger=self.color_hellinger, glcm_log1p=self.glcm_log1p
+        )
         denom = self._effective_denom()
         z = (mat_prep - self.mean[None, :]) / denom[None, :]
 
@@ -262,26 +369,46 @@ class FeatureScaler:
         t0, t1 = GROUP_SLICES["texture"]
         s0, s1 = GROUP_SLICES["shape"]
 
-        z_color = _l2_normalize_rows(z[:, c0:c1], eps=self.eps)
-        z_texture = _l2_normalize_rows(z[:, t0:t1], eps=self.eps)
+        z_color = self._normalize_color_group(z[:, c0:c1])
+        z_texture = self._normalize_texture_group(z[:, t0:t1])
         z_shape = _l2_normalize_rows(z[:, s0:s1], eps=self.eps)
 
         return np.hstack([z_color, z_texture, z_shape]).astype(np.float64)
 
     def to_dict(self) -> Dict[str, object]:
-        method = (
-            "color_hellinger_zscore_std_floor_then_group_l2"
-            if (self.color_hellinger or self.color_std_floor > 0.0)
-            else "zscore_per_dim_then_group_l2"
-        )
+        if self.glcm_log1p or self.texture_lbp_weight is not None:
+            method = "color_hellinger_region_weighted_texture_log_glcm_balanced_l2"
+            version = "1.3"
+        elif self.color_in_weight is not None:
+            method = "color_hellinger_zscore_std_floor_region_weighted_l2"
+            version = "1.2"
+        elif self.color_hellinger or self.color_std_floor > 0.0:
+            method = "color_hellinger_zscore_std_floor_then_group_l2"
+            version = "1.1"
+        else:
+            method = "zscore_per_dim_then_group_l2"
+            version = "1.0"
         return {
-            "version": "1.1",
+            "version": version,
             "method": method,
             "n_samples": self.n_samples,
             "total_dim": TOTAL_DIM,
             "eps": self.eps,
             "color_hellinger": self.color_hellinger,
             "color_std_floor": self.color_std_floor,
+            "color_in_weight": self.color_in_weight,
+            "color_out_weight": (
+                round(1.0 - self.color_in_weight, 6)
+                if self.color_in_weight is not None
+                else None
+            ),
+            "glcm_log1p": self.glcm_log1p,
+            "texture_lbp_weight": self.texture_lbp_weight,
+            "texture_glcm_weight": (
+                round(1.0 - self.texture_lbp_weight, 6)
+                if self.texture_lbp_weight is not None
+                else None
+            ),
             "created_at": self.created_at,
             "group_slices": {k: [v[0], v[1]] for k, v in GROUP_SLICES.items()},
             "feature_names": COMPOSITE_FEATURE_NAMES,
@@ -305,6 +432,8 @@ class FeatureScaler:
             raise FileNotFoundError(f"Không tìm thấy tệp tham số chuẩn hóa: {in_path}")
         with in_path.open("r", encoding="utf-8") as f:
             data = json.load(f)
+        raw_in_w = data.get("color_in_weight", None)
+        raw_lbp_w = data.get("texture_lbp_weight", None)
         return cls(
             mean=np.asarray(data["mean"], dtype=np.float64),
             std=np.asarray(data["std"], dtype=np.float64),
@@ -313,4 +442,7 @@ class FeatureScaler:
             created_at=data.get("created_at"),
             color_hellinger=bool(data.get("color_hellinger", False)),
             color_std_floor=float(data.get("color_std_floor", 0.0)),
+            color_in_weight=float(raw_in_w) if raw_in_w is not None else None,
+            glcm_log1p=bool(data.get("glcm_log1p", False)),
+            texture_lbp_weight=float(raw_lbp_w) if raw_lbp_w is not None else None,
         )

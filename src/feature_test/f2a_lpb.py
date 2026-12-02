@@ -156,10 +156,10 @@ if __name__ == "__main__":
     dataset_dir = Path("dataset")
 
     # 1. Run preprocessing step to obtain PreprocessingResult
-    prep_sunflower = preprocess_flower_image(r"E:\nnnnn\p-hscdlpt\flowers-database-project\dataset\hoa_huong_duong\hoa_huong_duong_001.jpg")
-    prep_frangipani = preprocess_flower_image(r"E:\nnnnn\p-hscdlpt\flowers-database-project\dataset\hoa_su\hoa_su_001.jpg")
-    prep_carnation = preprocess_flower_image(r"E:\nnnnn\p-hscdlpt\flowers-database-project\dataset\hoa_cam_chuong\hoa_cam_chuong_001.jpg")
-    prep_balloon = preprocess_flower_image(r"E:\nnnnn\p-hscdlpt\flowers-database-project\dataset\hoa_cat_canh\hoa_cat_canh_001.jpg")
+    prep_sunflower = preprocess_flower_image(r"E:\nnnnn\p-hscdlpt\flowers-database-project\dataset\Hoa hướng dương\hoa_huong_duong_001.jpg")
+    prep_frangipani = preprocess_flower_image(r"E:\nnnnn\p-hscdlpt\flowers-database-project\dataset\Hoa sứ\hoa_su_001.jpg")
+    prep_carnation = preprocess_flower_image(r"E:\nnnnn\p-hscdlpt\flowers-database-project\dataset\Hoa cẩm chướng\hoa_cam_chuong_001.jpg")
+    prep_balloon = preprocess_flower_image(r"E:\nnnnn\p-hscdlpt\flowers-database-project\dataset\Hoa cát cánh\hoa_cat_canh_001.jpg")
 
     # 2. Generate Form 1 (Detailed pipeline for 1 sample flower image)
     visualize_form1_pipeline(

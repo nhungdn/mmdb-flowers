@@ -276,7 +276,7 @@ if __name__ == "__main__":
     out_dir = Path(__file__).resolve().parent / "outputs" / "figures"
 
     prep_morning = preprocess_flower_image(dataset_dir / "Hoa bìm bìm" / "hoa_bim_bim_001.jpg")
-    prep_balloon = preprocess_flower_image(dataset_dir / "hoa_cat_canh" / "hoa_cat_canh_001.jpg")
+    prep_balloon = preprocess_flower_image(dataset_dir / "Hoa cát cánh" / "hoa_cat_canh_001.jpg")
     prep_orchid = preprocess_flower_image(dataset_dir / "Hoa lan hài mốc hồng" / "hoa_lan_hai_moc_hong_001.jpg")
     prep_coltsfoot = preprocess_flower_image(dataset_dir / "Khoản đông hoa" / "khoan_dong_hoa_001.jpg")
 

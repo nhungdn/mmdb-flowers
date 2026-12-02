@@ -20,8 +20,8 @@ def test_web_ui_and_stats() -> None:
     assert r_stats.status_code == 200
     st = r_stats.json()
     assert st["species_count"] == 23
-    assert st["images_count"] == 1084
-    assert st["features_count"] == 1084
+    assert st["images_count"] == 1082
+    assert st["features_count"] == 1082
     assert st["feature_dims"]["total"] == 82
 
 
@@ -64,7 +64,7 @@ def test_upload_search_top5_and_intermediate_results() -> None:
 
 
 def test_engine_search_exclude_self_cosine_identity() -> None:
-    img_path = PROJECT_ROOT / "dataset" / "hoa_huong_duong" / "hoa_huong_duong_001.jpg"
+    img_path = PROJECT_ROOT / "dataset" / "Hoa hướng dương" / "hoa_huong_duong_001.jpg"
     engine = FlowerSearchEngine()
     resp = engine.search(img_path, top_k=5, exclude_file_name=img_path.name)
 

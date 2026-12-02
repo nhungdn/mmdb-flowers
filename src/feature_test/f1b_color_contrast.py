@@ -165,9 +165,9 @@ if __name__ == "__main__":
 
     samples = [
         ("Rose", preprocess_flower_image(dataset_dir / "Hoa hồng" / "hoa_hong_001.jpg")),
-        ("Carnation", preprocess_flower_image(dataset_dir / "hoa_cam_chuong" / "hoa_cam_chuong_001.jpg")),
-        ("Frangipani", preprocess_flower_image(dataset_dir / "hoa_su" / "hoa_su_001.jpg")),
-        ("Sunflower", preprocess_flower_image(dataset_dir / "hoa_huong_duong" / "hoa_huong_duong_001.jpg")),
+        ("Carnation", preprocess_flower_image(dataset_dir / "Hoa cẩm chướng" / "hoa_cam_chuong_001.jpg")),
+        ("Frangipani", preprocess_flower_image(dataset_dir / "Hoa sứ" / "hoa_su_001.jpg")),
+        ("Sunflower", preprocess_flower_image(dataset_dir / "Hoa hướng dương" / "hoa_huong_duong_001.jpg")),
         ("Anemone", preprocess_flower_image(dataset_dir / "Hoa hải quỳ" / "hoa_hai_quy_001.jpg")),
     ]
     visualize_contrast_form3_comparison(

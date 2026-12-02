@@ -126,11 +126,9 @@
       diagCard.classList.remove("hidden");
     }
 
-    latencyBadge.textContent =
-      `Tổng: ${inter.total_ms.toFixed(0)} ms · Trích đặc trưng: ${inter.extract_ms.toFixed(0)} ms · HNSW: ${inter.db_search_ms.toFixed(1)} ms`;
+    latencyBadge.textContent = `Tổng: ${inter.total_ms.toFixed(0)} ms · Trích đặc trưng: ${inter.extract_ms.toFixed(0)} ms · HNSW: ${inter.db_search_ms.toFixed(1)} ms`;
     latencyBadge.classList.remove("hidden");
-    resultSubtitle.textContent =
-      `Truy vấn: ${data.query_filename} — Top ${data.results.length} ảnh giống nhất (xếp giảm dần)`;
+    resultSubtitle.textContent = `Truy vấn: ${data.query_filename} — Top ${data.results.length} ảnh giống nhất (xếp giảm dần)`;
 
     // 2. Top-5 thẻ kết quả
     resultsGrid.innerHTML = "";
@@ -169,7 +167,7 @@
       card.querySelector(".result-thumb").addEventListener("click", () => {
         openModal(
           item.image_url,
-          `Top #${item.rank} — ${item.name_vi} (${item.name_en}) · Độ tương đồng: ${item.similarity_pct.toFixed(2)}% (cos=${item.similarity.toFixed(4)})`
+          `Top #${item.rank} — ${item.name_vi} (${item.name_en}) · Độ tương đồng: ${item.similarity_pct.toFixed(2)}% (cos=${item.similarity.toFixed(4)})`,
         );
       });
       resultsGrid.appendChild(card);
@@ -187,8 +185,7 @@
         <ul>
           <li>Sắc độ tâm M<sub>in</sub>: <strong>${c.dominant_hue_center} (${(c.dominant_hue_center_ratio * 100).toFixed(1)}%)</strong></li>
           <li>Sắc độ cánh M<sub>out</sub>: <strong>${c.dominant_hue_petal} (${(c.dominant_hue_petal_ratio * 100).toFixed(1)}%)</strong></li>
-          <li>Tương phản tâm–cánh ΔE: <strong>${c.color_contrast_in_out.toFixed(4)}</strong></li>
-          <li>Chuẩn L2 sau chuẩn hóa: <strong>${norms.color.toFixed(4)}</strong></li>
+          <li>Tương phản tâm–cánh ΔE: <strong>${c.color_contrast_in_out.toFixed(4)}</strong></li>     
         </ul>
       </div>
       <div class="feat-card">
@@ -197,7 +194,6 @@
           <li>LBP bin 9 (tâm / cánh): <strong>${t.lbp_in_nonuniform_bin9} / ${t.lbp_out_nonuniform_bin9}</strong></li>
           <li>GLCM tâm (C / E / H / Ent): <strong>${t.glcm_in.contrast} / ${t.glcm_in.energy} / ${t.glcm_in.homogeneity} / ${t.glcm_in.entropy}</strong></li>
           <li>GLCM cánh (C / E / H / Ent): <strong>${t.glcm_out.contrast} / ${t.glcm_out.energy} / ${t.glcm_out.homogeneity} / ${t.glcm_out.entropy}</strong></li>
-          <li>Chuẩn L2 sau chuẩn hóa: <strong>${norms.texture.toFixed(4)}</strong></li>
         </ul>
       </div>
       <div class="feat-card">
@@ -206,7 +202,6 @@
           <li>C / S<sub>shape</sub> / e: <strong>${s.circularity} / ${s.solidity} / ${s.eccentricity}</strong></li>
           <li>Số đỉnh cánh N<sub>peaks</sub>: <strong>${s.petal_peaks}</strong> · σ<sub>d</sub>: <strong>${s.radial_std}</strong></li>
           <li>Fourier |F<sub>1</sub>..F<sub>4</sub>|: <strong>${s.fourier_magnitudes.slice(0, 4).join(", ")}</strong></li>
-          <li>Chuẩn L2 sau chuẩn hóa: <strong>${norms.shape.toFixed(4)}</strong></li>
         </ul>
       </div>
     `;
@@ -223,7 +218,7 @@
           <td class="num">${r.shape_similarity.toFixed(4)}</td>
           <td class="num">${r.cosine_distance.toFixed(4)}</td>
           <td class="num"><strong>${r.similarity.toFixed(4)} (${r.similarity_pct.toFixed(1)}%)</strong></td>
-        </tr>`
+        </tr>`,
       )
       .join("");
 
@@ -258,8 +253,7 @@
       const res = await fetch("/api/stats");
       const st = await res.json();
       if (!res.ok) throw new Error();
-      dbStatsText.textContent =
-        `PostgreSQL + pgvector ${st.pgvector_version} · ${st.species_count} loài · ${st.images_count.toLocaleString("vi-VN")} ảnh`;
+      dbStatsText.textContent = `PostgreSQL + pgvector ${st.pgvector_version} · ${st.species_count} loài · ${st.images_count.toLocaleString("vi-VN")} ảnh`;
     } catch {
       dbStatsText.textContent = "Không kết nối được PostgreSQL";
     }
