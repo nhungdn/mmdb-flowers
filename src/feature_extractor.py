@@ -10,7 +10,10 @@ cho hệ CSDL quản trị đặc trưng ảnh bông hoa (Mục 2.6 & Mục 3.5.
     -> Tổng hợp: 82 chiều (F ∈ R^82).
 
 - Chuẩn hóa trước khi lưu `feature_vec(82)` trong CSDL:
-    1. Chuẩn hóa Z-score từng chiều: z_j = (x_j - μ_j) / (σ_j + ε), lưu (μ, σ, ε) ra `scaler.json`.
+    1. Tiền biến đổi Hellinger (căn bậc hai) cho nhóm Màu sắc 41 chiều (histogram thưa)
+       và chuẩn hóa Z-score từng chiều: z_j = (x̃_j - μ_j) / (max(σ_j, σ_floor) + ε),
+       trong đó nhóm Màu sắc áp sàn độ lệch chuẩn σ_floor = 0.15 để chống bùng nổ nhiễu
+       trên các bin màu hiếm (σ_j ≈ 0); lưu toàn bộ tham số ra `scaler.json`.
     2. Chuẩn hóa L2 riêng từng nhóm (Màu sắc 41 chiều, Kết cấu 28 chiều, Hình dạng 13 chiều)
        để cân bằng đóng góp giữa các nhóm có số chiều khác nhau.
     3. Ghép nối thành vector tổng hợp 82 chiều cân bằng phục vụ chỉ mục HNSW (vector_cosine_ops).
@@ -110,6 +113,10 @@ def extract_all_features(
     )
 
 
+DEFAULT_COLOR_HELLINGER: bool = True
+DEFAULT_COLOR_STD_FLOOR: float = 0.15
+
+
 def _l2_normalize_rows(mat: np.ndarray, eps: float = 1e-8) -> np.ndarray:
     """Chuẩn hóa L2 theo từng hàng (hỗ trợ cả vector 1D và ma trận 2D)."""
     if mat.ndim == 1:
@@ -120,10 +127,29 @@ def _l2_normalize_rows(mat: np.ndarray, eps: float = 1e-8) -> np.ndarray:
     return np.where(norms > eps, mat / safe_norms, 0.0)
 
 
+def _apply_pre_transform(arr: np.ndarray, color_hellinger: bool) -> np.ndarray:
+    """
+    Áp biến đổi căn bậc hai (Hellinger) cho nhóm Màu sắc (41 chiều đầu)
+    khi `color_hellinger=True` để ổn định phương sai của histogram màu thưa.
+    """
+    out = np.array(arr, dtype=np.float64, copy=True)
+    if not color_hellinger:
+        return out
+    c0, c1 = GROUP_SLICES["color"]
+    if out.ndim == 1:
+        out[c0:c1] = np.sqrt(np.clip(out[c0:c1], 0.0, None))
+    else:
+        out[:, c0:c1] = np.sqrt(np.clip(out[:, c0:c1], 0.0, None))
+    return out
+
+
 class FeatureScaler:
     """
-    Bộ chuẩn hóa đặc trưng 2 bước theo Mục 3.5.2:
-      1. Chuẩn hóa Z-score từng chiều: z_j = (x_j - mean_j) / (std_j + eps)
+    Bộ chuẩn hóa đặc trưng 2 bước theo Mục 3.5.2 (có ổn định hóa histogram màu thưa):
+      1. Biến đổi Hellinger (sqrt) cho nhóm Màu sắc + chuẩn hóa Z-score từng chiều:
+         z_j = (x̃_j - mean_j) / (max(std_j, std_floor_j) + eps)
+         (nhóm Màu sắc áp sàn độ lệch chuẩn `color_std_floor = 0.15` để chống khuếch đại
+         nhiễu ở các bin Hue cực hiếm có std ≈ 0).
       2. Chuẩn hóa L2 riêng từng nhóm (color: 41, texture: 28, shape: 13) rồi ghép nối
          thành vector 82 chiều cân bằng.
     """
@@ -135,12 +161,16 @@ class FeatureScaler:
         eps: float = 1e-8,
         n_samples: int = 0,
         created_at: str | None = None,
+        color_hellinger: bool = DEFAULT_COLOR_HELLINGER,
+        color_std_floor: float = DEFAULT_COLOR_STD_FLOOR,
     ) -> None:
         self.mean = np.asarray(mean, dtype=np.float64)
         self.std = np.asarray(std, dtype=np.float64)
         self.eps = float(eps)
         self.n_samples = int(n_samples)
         self.created_at = created_at or datetime.now(timezone.utc).isoformat()
+        self.color_hellinger = bool(color_hellinger)
+        self.color_std_floor = float(color_std_floor)
 
         if self.mean.shape != (TOTAL_DIM,) or self.std.shape != (TOTAL_DIM,):
             raise ValueError(
@@ -148,8 +178,22 @@ class FeatureScaler:
                 f"nhận mean={self.mean.shape}, std={self.std.shape}."
             )
 
+    def _effective_denom(self) -> np.ndarray:
+        """Trả về mẫu số chuẩn hóa từng chiều (áp sàn `color_std_floor` cho nhóm Màu sắc)."""
+        eff_std = self.std.copy()
+        if self.color_std_floor > 0.0:
+            c0, c1 = GROUP_SLICES["color"]
+            eff_std[c0:c1] = np.maximum(eff_std[c0:c1], self.color_std_floor)
+        return eff_std + self.eps
+
     @classmethod
-    def fit(cls, raw_matrix: np.ndarray, eps: float = 1e-8) -> "FeatureScaler":
+    def fit(
+        cls,
+        raw_matrix: np.ndarray,
+        eps: float = 1e-8,
+        color_hellinger: bool = DEFAULT_COLOR_HELLINGER,
+        color_std_floor: float = DEFAULT_COLOR_STD_FLOOR,
+    ) -> "FeatureScaler":
         """Huấn luyện tham số Z-score (mean, std) trên ma trận đặc trưng gốc (N, 82)."""
         mat = np.asarray(raw_matrix, dtype=np.float64)
         if mat.ndim != 2 or mat.shape[1] != TOTAL_DIM:
@@ -157,17 +201,26 @@ class FeatureScaler:
         if mat.shape[0] == 0:
             raise ValueError("Không thể fit FeatureScaler trên tập dữ liệu rỗng.")
 
-        mean = np.mean(mat, axis=0)
-        std = np.std(mat, axis=0, ddof=0)
-        return cls(mean=mean, std=std, eps=eps, n_samples=int(mat.shape[0]))
+        prepared = _apply_pre_transform(mat, color_hellinger=color_hellinger)
+        mean = np.mean(prepared, axis=0)
+        std = np.std(prepared, axis=0, ddof=0)
+        return cls(
+            mean=mean,
+            std=std,
+            eps=eps,
+            n_samples=int(mat.shape[0]),
+            color_hellinger=color_hellinger,
+            color_std_floor=color_std_floor,
+        )
 
     def transform_raw(self, raw_vec: np.ndarray) -> np.ndarray:
-        """Chuẩn hóa 1 vector 82 chiều gốc -> vector 82 chiều cân bằng (Z-score + L2 từng nhóm)."""
+        """Chuẩn hóa 1 vector 82 chiều gốc -> vector 82 chiều cân bằng."""
         x = np.asarray(raw_vec, dtype=np.float64)
         if x.shape != (TOTAL_DIM,):
             raise ValueError(f"Vector gốc phải có kích thước ({TOTAL_DIM},), nhận {x.shape}.")
 
-        z = (x - self.mean) / (self.std + self.eps)
+        x_prep = _apply_pre_transform(x, color_hellinger=self.color_hellinger)
+        z = (x_prep - self.mean) / self._effective_denom()
 
         c0, c1 = GROUP_SLICES["color"]
         t0, t1 = GROUP_SLICES["texture"]
@@ -201,7 +254,9 @@ class FeatureScaler:
         if mat.ndim != 2 or mat.shape[1] != TOTAL_DIM:
             raise ValueError(f"Ma trận đầu vào phải có dạng (N, {TOTAL_DIM}), nhận {mat.shape}.")
 
-        z = (mat - self.mean[None, :]) / (self.std[None, :] + self.eps)
+        mat_prep = _apply_pre_transform(mat, color_hellinger=self.color_hellinger)
+        denom = self._effective_denom()
+        z = (mat_prep - self.mean[None, :]) / denom[None, :]
 
         c0, c1 = GROUP_SLICES["color"]
         t0, t1 = GROUP_SLICES["texture"]
@@ -214,12 +269,19 @@ class FeatureScaler:
         return np.hstack([z_color, z_texture, z_shape]).astype(np.float64)
 
     def to_dict(self) -> Dict[str, object]:
+        method = (
+            "color_hellinger_zscore_std_floor_then_group_l2"
+            if (self.color_hellinger or self.color_std_floor > 0.0)
+            else "zscore_per_dim_then_group_l2"
+        )
         return {
-            "version": "1.0",
-            "method": "zscore_per_dim_then_group_l2",
+            "version": "1.1",
+            "method": method,
             "n_samples": self.n_samples,
             "total_dim": TOTAL_DIM,
             "eps": self.eps,
+            "color_hellinger": self.color_hellinger,
+            "color_std_floor": self.color_std_floor,
             "created_at": self.created_at,
             "group_slices": {k: [v[0], v[1]] for k, v in GROUP_SLICES.items()},
             "feature_names": COMPOSITE_FEATURE_NAMES,
@@ -249,4 +311,6 @@ class FeatureScaler:
             eps=float(data.get("eps", 1e-8)),
             n_samples=int(data.get("n_samples", 0)),
             created_at=data.get("created_at"),
+            color_hellinger=bool(data.get("color_hellinger", False)),
+            color_std_floor=float(data.get("color_std_floor", 0.0)),
         )
