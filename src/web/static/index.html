@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tìm Kiếm Ảnh Bông Hoa Tương Đồng (CBIR)</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">✿</div>
+        <div>
+          <h1>Hệ Thống Tìm Kiếm Ảnh Bông Hoa Tương Đồng</h1>
+          <p class="subtitle">Vector đặc trưng 82 chiều (Màu sắc 41 · Kết cấu 28 · Hình dạng 13) · PostgreSQL + pgvector HNSW</p>
+        </div>
+      </div>
+      <div class="db-pill">
+        <span class="dot"></span>
+        <span id="dbStatsText">Đang kết nối CSDL...</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Cột trái: Nhập ảnh truy vấn & Minh họa tiền xử lý -->
+    <section class="panel query-panel">
+      <div class="panel-header">
+        <h2>1. Ảnh bông hoa đầu vào</h2>
+      </div>
+
+      <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Tải ảnh bông hoa lên">
+        <input type="file" id="fileInput" accept="image/jpeg,image/png,image/webp,image/bmp" hidden />
+        <div class="dropzone-placeholder" id="dropPlaceholder">
+          <div class="upload-icon">⬆</div>
+          <p class="drop-title">Kéo thả ảnh bông hoa vào đây hoặc <span>chọn tệp</span></p>
+          <p class="drop-sub">Ảnh bông hoa nền đen (JPG, PNG, WEBP) · Cùng loài hoặc khác loài</p>
+        </div>
+        <div class="query-preview-wrap hidden" id="queryPreviewWrap">
+          <img id="queryPreviewImg" alt="Ảnh truy vấn" />
+          <div class="preview-meta">
+            <span id="queryFilename"></span>
+            <button type="button" class="btn-link" id="changeImgBtn">Đổi ảnh</button>
+          </div>
+        </div>
+      </div>
+
+      <button type="button" class="btn-primary" id="searchBtn" disabled>
+        Tìm 5 ảnh giống nhất
+      </button>
+
+      <!-- Tiền xử lý & Phân vùng đồng tâm (Mục 4b) -->
+      <div class="diag-card hidden" id="diagCard">
+        <h3>Tiền xử lý &amp; Phân vùng đồng tâm</h3>
+        <div class="diag-body">
+          <img id="segPreviewImg" alt="Phân vùng tâm M_in và cánh M_out" />
+          <div class="diag-stats" id="diagStats"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Cột phải: Top-5 kết quả & Kết quả trung gian (4b) -->
+    <div class="right-column">
+      <section class="panel results-panel">
+        <div class="panel-header">
+          <div>
+            <h2>2. Top 5 ảnh giống nhất</h2>
+            <p class="panel-sub" id="resultSubtitle">Xếp thứ tự giảm dần theo độ tương đồng nội dung (Cosine Similarity)</p>
+          </div>
+          <div class="latency-badge hidden" id="latencyBadge"></div>
+        </div>
+
+        <div class="error-banner hidden" id="errorBanner"></div>
+
+        <div class="loading-state hidden" id="loadingState">
+          <div class="spinner"></div>
+          <p>Đang trích xuất 82 đặc trưng và truy vấn chỉ mục HNSW...</p>
+        </div>
+
+        <div class="empty-state" id="emptyState">
+          <div class="empty-illustration">❀</div>
+          <h3>Sẵn sàng truy vấn</h3>
+          <p>Chọn một ảnh bông hoa ở khung bên trái để tìm ra <strong>5 ảnh tương đồng nhất</strong> trong CSDL.</p>
+        </div>
+
+        <div class="results-grid hidden" id="resultsGrid"></div>
+      </section>
+
+      <!-- Khối minh họa kết quả trung gian (Yêu cầu 4b) -->
+      <section class="panel intermediate-panel hidden" id="intermediatePanel">
+        <div class="panel-header">
+          <div>
+            <h2>3. Kết quả trung gian của quá trình truy vấn</h2>
+            <p class="panel-sub">Các giá trị đặc trưng trích rút của ảnh đầu vào và bảng tính toán độ tương đồng Cosine</p>
+          </div>
+        </div>
+
+        <div class="feature-cards" id="featureCards"></div>
+
+        <h3 class="sub-heading">Chi tiết tính toán độ tương đồng Cosine cho Top 5</h3>
+        <p class="formula-note">
+          Chuẩn hóa Z-score từng chiều + chuẩn hóa L2 riêng từng nhóm (‖c‖ = ‖t‖ = ‖s‖ = 1)
+          ⇒ <strong>CosineSim = 1 − d<sub>cosine</sub> = (Sim<sub>Màu</sub> + Sim<sub>Kết cấu</sub> + Sim<sub>Hình dạng</sub>) / 3</strong>
+        </p>
+        <div class="table-wrap">
+          <table class="sim-table">
+            <thead>
+              <tr>
+                <th>Top</th>
+                <th>Tên tệp</th>
+                <th>Loài hoa</th>
+                <th>Sim Màu (41d)</th>
+                <th>Sim Kết cấu (28d)</th>
+                <th>Sim Hình dạng (13d)</th>
+                <th>Khoảng cách d<sub>cos</sub></th>
+                <th>Độ tương đồng</th>
+              </tr>
+            </thead>
+            <tbody id="simTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- Modal phóng lớn ảnh -->
+  <div class="modal hidden" id="imageModal" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="modalBackdrop"></div>
+    <div class="modal-content">
+      <button type="button" class="modal-close" id="modalClose" aria-label="Đóng">×</button>
+      <img id="modalImg" alt="Ảnh phóng lớn" />
+      <div class="modal-caption" id="modalCaption"></div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
